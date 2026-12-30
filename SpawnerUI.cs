@@ -20,6 +20,11 @@ namespace Apocaspawner
         private int _count = 1;
         private Entry _selected;
         private Contents.Info _contents;   // fill level of the selection, null when it is not a container
+        private Conditions.Info _conditions;   // looks and wear of the selection, null when it has neither
+        private readonly Dictionary<string, int> _looks = new Dictionary<string, int>();   // chosen look per entry, for this session
+        private readonly HashSet<string> _randomLooks = new HashSet<string>();
+        private bool _randomWear;
+        private string _wearText;
         private Texture2D _preview;
         private List<SpawnParameter> _parameters = new List<SpawnParameter>();
         private List<Entry> _catalog = new List<Entry>();
@@ -58,7 +63,7 @@ namespace Apocaspawner
             {
                 _nextParameters = Time.unscaledTime + 1;
                 _parameters = Parameters.Read(_selected);
-                if (_preview == null) _preview = PreviewCache.GetOrCreate(Replacements.PreviewModel(_selected));
+                if (_preview == null) _preview = Conditions.Preview(_selected, CurrentLook);
             }
         }
         private void LateUpdate()
@@ -72,6 +77,7 @@ namespace Apocaspawner
                 _prevLock = Cursor.lockState; _prevVisible = Cursor.visible; InputBlocker.Set(true);
                 Catalog.Invalidate(); _catalog = Catalog.Entries();
                 _distanceText = SpawnerPlugin.SpawnDistance.Value.ToString("0.##", CultureInfo.InvariantCulture);
+                _wearText = SpawnerPlugin.SpawnCondition.Value.ToString("0.##", CultureInfo.InvariantCulture);
                 Select(_catalog.FirstOrDefault(e => EntryTab(e) == Tab && e.Key == _selections[Tab]));
             }
             else { Cursor.lockState = _prevLock; Cursor.visible = _prevVisible; _editing = false; _unblockNextFrame = true; }
@@ -84,9 +90,9 @@ namespace Apocaspawner
         private void Select(Entry entry)
         {
             _selected = entry; _selections[Tab] = entry?.Key ?? ""; _parameterScroll = Vector2.zero;
-            _contents = Contents.Of(entry);
+            _contents = Contents.Of(entry); _conditions = Conditions.Of(entry);
             _parameters = entry == null ? new List<SpawnParameter>() : Parameters.Read(entry);
-            _preview = entry == null ? null : PreviewCache.GetOrCreate(Replacements.PreviewModel(entry));
+            _preview = entry == null ? null : Conditions.Preview(entry, CurrentLook);
             _nextParameters = Time.unscaledTime + 1;
         }
         private void SwitchTab(int tab)
@@ -102,11 +108,17 @@ namespace Apocaspawner
             { _status = "Enter a valid spawn distance."; return; }
             int count = 1;
             if (!_selected.IsPortableRadio && !int.TryParse(_countText, out count)) { _status = "Enter a whole-number quantity."; return; }
+            Conditions.Choice? condition = null;
+            if (_conditions != null)
+            {
+                if (_conditions.HasWear && !_randomWear && !TryWear(_wearText, out _)) { _status = "Enter a condition from 0 to 100 %."; return; }
+                condition = new Conditions.Choice { Look = CurrentLook, RandomLook = _randomLooks.Contains(_selected.Key), RandomWear = _randomWear, Wear = SpawnerPlugin.SpawnCondition.Value };
+            }
             distance = Mathf.Clamp(distance, .5f, 1000f); _count = Mathf.Clamp(count, 1, 50);
             _distanceText = distance.ToString("0.##", CultureInfo.InvariantCulture); _countText = _count.ToString();
             SpawnerPlugin.SpawnDistance.Value = distance;
             bool empty = _contents != null && SpawnerPlugin.SpawnEmpty.Value;
-            try { Spawner.Spawn(_selected, _count, empty); _status = _selected.IsPortableRadio ? "Retrieved your Portable Radio at " + _distanceText + " m." : "Spawned " + _count + " × " + (empty ? "empty " : "") + _selected.Display + " at " + _distanceText + " m."; }
+            try { Spawner.Spawn(_selected, _count, empty, condition); _status = _selected.IsPortableRadio ? "Retrieved your Portable Radio at " + _distanceText + " m." : "Spawned " + _count + " × " + (empty ? "empty " : "") + _selected.Display + " at " + _distanceText + " m."; }
             catch (Exception e) { _status = "Spawn failed: " + e.Message; SpawnerPlugin.Log.LogError(e); }
         }
         private void OnGUI()
@@ -141,7 +153,7 @@ namespace Apocaspawner
             if (Catalog.InGame) DrawCatalog();
             else SpawnerSkin.Label(new Rect(26, 160, Width - 52, 60), "Load into the game to browse and spawn.", SpawnerSkin.Heading);
             DrawFooter();
-            string focus = GUI.GetNameOfFocusedControl(); _editing = focus == "Spawner.Search" || focus == "Spawner.Distance" || focus == "Spawner.Count";
+            string focus = GUI.GetNameOfFocusedControl(); _editing = focus == "Spawner.Search" || focus == "Spawner.Distance" || focus == "Spawner.Count" || focus == "Spawner.Condition";
             GUI.DragWindow(new Rect(6, 6, Width - 130, 57));
         }
         private void DrawCatalog()
@@ -191,12 +203,50 @@ namespace Apocaspawner
             SpawnerSkin.Label(new Rect(x, right.y + 8, width, 27), _selected.Display, SpawnerSkin.Heading);
             SpawnerSkin.Label(new Rect(x, right.y + 34, width, 20), Catalog.DisplayGroup(_selected), SpawnerSkin.Small, SpawnerSkin.Muted);
             if (!string.IsNullOrEmpty(_selected.Mod)) DrawModTag(new Rect(x, right.y + 34, width, 20), _selected.Mod);
-            var preview = new Rect(x, right.y + 64, width * .43f, right.height - 76); SpawnerSkin.Panel(preview, SpawnerSkin.Background);
+            var preview = new Rect(x, right.y + 64, width * .43f, right.height - 76);
+            var table = new Rect(preview.xMax + 14, preview.y, width - preview.width - 14, preview.height);
+            if (_conditions != null) DrawConditions(ref preview);
+            SpawnerSkin.Panel(preview, SpawnerSkin.Background);
             if (_preview != null) GUI.DrawTexture(new Rect(preview.x + 8, preview.y + 8, preview.width - 16, preview.height - 16), _preview, ScaleMode.ScaleToFit, true);
             else SpawnerSkin.Label(preview, "Model preview unavailable", SpawnerSkin.Small, SpawnerSkin.Muted, TextAnchor.MiddleCenter);
-            var table = new Rect(preview.xMax + 14, preview.y, width - preview.width - 14, preview.height);
             float height = ParameterHeight(table.width - 10);
             _parameterScroll = SpawnerSkin.Scroll(table, _parameterScroll, height, available => DrawParameters(available));
+        }
+        private int CurrentLook => _selected == null || _conditions == null ? 0 : _looks.TryGetValue(_selected.Key, out var look) && look < _conditions.Looks.Count ? look : _conditions.DefaultLook;
+        private static bool TryWear(string text, out float wear)
+        { return float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out wear) && wear >= 0 && wear <= Conditions.WearMax; }
+        private void SetLook(int look)
+        {
+            int count = _conditions?.Looks.Count ?? 0; if (_selected == null || count == 0) return;
+            _randomLooks.Remove(_selected.Key); _looks[_selected.Key] = (look % count + count) % count; _preview = Conditions.Preview(_selected, CurrentLook);
+        }
+        private void SetWear(float wear)
+        { _randomWear = false; SpawnerPlugin.SpawnCondition.Value = Mathf.Clamp(wear, 0, Conditions.WearMax); _wearText = SpawnerPlugin.SpawnCondition.Value.ToString("0.##", CultureInfo.InvariantCulture); }
+        // Look and condition controls below the model, only for entries that have them; takes its space from the preview
+        private void DrawConditions(ref Rect preview)
+        {
+            const float rowHeight = 56;
+            if (_conditions.HasWear)
+            {
+                preview.height -= rowHeight; float x = preview.x, y = preview.yMax + 8;
+                SpawnerSkin.Label(new Rect(x, y, preview.width, 18), _randomWear ? "Condition · " + _conditions.LootMin.ToString("0") + "–" + _conditions.LootMax.ToString("0") + " %, like found parts" : "Condition", SpawnerSkin.Small, SpawnerSkin.Muted);
+                if (SpawnerSkin.Button(new Rect(x, y + 20, 33, 28), "−")) { GUI.FocusControl(null); SetWear(SpawnerPlugin.SpawnCondition.Value - 10); }
+                GUI.SetNextControlName("Spawner.Condition");
+                string next = GUI.TextField(new Rect(x + 38, y + 20, 54, 28), _wearText ?? "100", SpawnerSkin.Input);
+                if (next != _wearText) { _wearText = next; _randomWear = false; if (TryWear(next, out var wear)) SpawnerPlugin.SpawnCondition.Value = wear; }
+                if (SpawnerSkin.Button(new Rect(x + 97, y + 20, 33, 28), "+")) { GUI.FocusControl(null); SetWear(SpawnerPlugin.SpawnCondition.Value + 10); }
+                SpawnerSkin.Label(new Rect(x + 136, y + 20, 18, 28), "%", SpawnerSkin.Small, SpawnerSkin.Muted);
+                if (SpawnerSkin.Button(new Rect(preview.xMax - 80, y + 20, 80, 28), "Random", primary: _randomWear)) { GUI.FocusControl(null); _randomWear = !_randomWear; }
+            }
+            if (_conditions.Looks.Count > 0)
+            {
+                preview.height -= rowHeight; float x = preview.x, y = preview.yMax + 8; bool random = _randomLooks.Contains(_selected.Key);
+                SpawnerSkin.Label(new Rect(x, y, preview.width, 18), "Look", SpawnerSkin.Small, SpawnerSkin.Muted);
+                if (SpawnerSkin.Button(new Rect(x, y + 20, 33, 28), "‹")) { GUI.FocusControl(null); _pending = () => SetLook(CurrentLook - 1); }
+                SpawnerSkin.Label(new Rect(x + 38, y + 20, 70, 28), random ? "any" : CurrentLook + 1 + " of " + _conditions.Looks.Count, SpawnerSkin.Wrapped, SpawnerSkin.Text, TextAnchor.MiddleCenter);
+                if (SpawnerSkin.Button(new Rect(x + 113, y + 20, 33, 28), "›")) { GUI.FocusControl(null); _pending = () => SetLook(CurrentLook + 1); }
+                if (SpawnerSkin.Button(new Rect(preview.xMax - 80, y + 20, 80, 28), "Random", primary: random)) { GUI.FocusControl(null); if (!_randomLooks.Remove(_selected.Key)) _randomLooks.Add(_selected.Key); }
+            }
         }
         // Small "MOD · name version" badge at the right of the category line, for entries a mod adds
         private static void DrawModTag(Rect line, string mod)

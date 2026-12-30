@@ -60,7 +60,8 @@ namespace Apocaspawner
                     }
                     if (damage != null) AddNumber(result, damage.Explosion ? "Explosion damage (max)" : "Damage", damage.Value, "", "Combat");
                 }
-                AddVariable(result, fsms, "Condition", new[] { "condition", "Condition" }, "Condition");
+                if (Conditions.Of(entry)?.HasWear != true)   // set with the control below the model instead
+                    AddVariable(result, fsms, "Condition", new[] { "condition", "Condition" }, "Condition");
                 AddVariable(result, fsms, "Fuel", new[] { "fuel", "Fuel" }, "Condition");
                 AddVariable(result, fsms, "Capacity", new[] { "capacity", "Capacity" }, "Details");
                 var contents = Contents.Of(entry);
