@@ -299,14 +299,16 @@ namespace Apocaspawner
                 if (SpawnerSkin.Button(new Rect(contentsX + 66, y + 32, 62, 30), "Empty", primary: empty)) { GUI.FocusControl(null); SpawnerPlugin.SpawnEmpty.Value = true; }
             }
             SpawnerSkin.Label(new Rect(distanceX, y + 8, 164, 18), "Spawn distance · global", SpawnerSkin.Small, SpawnerSkin.Muted);
+            if (SpawnerSkin.Button(new Rect(distanceX, y + 32, 33, 30), "−")) { GUI.FocusControl(null); ChangeDistance(-1); }
             GUI.SetNextControlName("Spawner.Distance");
-            string next = GUI.TextField(new Rect(distanceX, y + 32, 125, 30), _distanceText ?? "10", SpawnerSkin.Input);
+            string next = GUI.TextField(new Rect(distanceX + 38, y + 32, 54, 30), _distanceText ?? "10", SpawnerSkin.Input);
             if (next != _distanceText)
             {
                 _distanceText = next;
                 if (float.TryParse(next, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && !float.IsNaN(value) && !float.IsInfinity(value) && value >= .5f && value <= 1000) SpawnerPlugin.SpawnDistance.Value = value;
             }
-            SpawnerSkin.Label(new Rect(distanceX + 133, y + 32, 20, 30), "m", SpawnerSkin.Small, SpawnerSkin.Muted);
+            if (SpawnerSkin.Button(new Rect(distanceX + 97, y + 32, 33, 30), "+")) { GUI.FocusControl(null); ChangeDistance(1); }
+            SpawnerSkin.Label(new Rect(distanceX + 136, y + 32, 20, 30), "m", SpawnerSkin.Small, SpawnerSkin.Muted);
             SpawnerSkin.Label(new Rect(countX, y + 8, 143, 18), "Quantity", SpawnerSkin.Small, SpawnerSkin.Muted);
             if (_selected != null && _selected.IsPortableRadio)
                 SpawnerSkin.Label(new Rect(countX, y + 32, 143, 30), "1 · existing radio", SpawnerSkin.Small, SpawnerSkin.Muted);
@@ -320,6 +322,13 @@ namespace Apocaspawner
             var keyRect = new Rect(spawnX, y + 6, 154, 20);
             if (GUI.Button(keyRect, GUIContent.none, GUIStyle.none)) { GUI.FocusControl(null); _binding = !_binding; }
             SpawnerSkin.Label(keyRect, _binding ? "Press a key…" : "[" + SpawnerPlugin.SpawnKeyEntry.Value + "] · Change key", SpawnerSkin.Small, SpawnerSkin.Muted, TextAnchor.MiddleCenter);
+        }
+        // Steps to the next whole metre, so 0.5 goes to 1 and 2.5 goes to 2 or 3
+        private void ChangeDistance(int delta)
+        {
+            if (!float.TryParse(_distanceText, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) || float.IsNaN(d) || float.IsInfinity(d)) d = SpawnerPlugin.SpawnDistance.Value;
+            SpawnerPlugin.SpawnDistance.Value = Mathf.Clamp(delta > 0 ? Mathf.Floor(d) + 1 : Mathf.Ceil(d) - 1, .5f, 1000f);
+            _distanceText = SpawnerPlugin.SpawnDistance.Value.ToString("0.##", CultureInfo.InvariantCulture);
         }
         private void ChangeCount(int delta)
         { if (int.TryParse(_countText, out var n)) _count = n; _count = Mathf.Clamp(_count + delta, 1, 50); _countText = _count.ToString(); }
